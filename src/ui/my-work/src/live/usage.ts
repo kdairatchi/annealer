@@ -8,10 +8,10 @@ export type UsageView = 'setup' | 'work' | 'rules' | 'suggested' | 'past-focus'
 export type UsageReport = { event: 'opened'; view: UsageView } | { event: 'switched'; view: UsageView; previousView: UsageView }
 
 /**
- * The Grove is this fork's page and is not one of the worker's counted page ids, so showing it is counted as My Work,
+ * The Grove and the scheduler are this fork's pages and are not among the worker's counted page ids, so showing one is counted as My Work,
  * the page it reads from. Moving between the two is then the same page and is not reported at all.
  */
-export const usageViewOf = (section: UsageView | 'grove'): UsageView => section === 'grove' ? 'work' : section
+export const usageViewOf = (section: UsageView | 'grove' | 'scheduler'): UsageView => section === 'grove' || section === 'scheduler' ? 'work' : section
 
 const WORK_VIEW_USAGE_URL = '/api/work-view/usage'
 

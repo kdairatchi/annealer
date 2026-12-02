@@ -261,7 +261,7 @@ function Customize() {
   )
 }
 
-export function Grove({ onOpenRequest, onOpenFocus, onOpenPage }: { onOpenRequest: (request: Request) => void; onOpenFocus: (focusAreaId: string) => void; onOpenPage: (page: 'rules' | 'suggested' | 'work') => void }) {
+export function Grove({ onOpenRequest, onOpenFocus, onOpenPage }: { onOpenRequest: (request: Request) => void; onOpenFocus: (focusAreaId: string) => void; onOpenPage: (page: 'rules' | 'scheduler' | 'suggested' | 'work') => void }) {
   const { t } = useI18n()
   const { focusAreas, requests, otherAsks, rules } = useWorkModel()
   const companion = useStore((state) => state.view.companion)
@@ -396,7 +396,7 @@ export function Grove({ onOpenRequest, onOpenFocus, onOpenPage }: { onOpenReques
           </div>
           {panel === 'tune-up' && <TuneUp steps={steps} onGo={go} />}
           {panel === 'benchmarks' && <Benchmarks grove={grove} sample={sample} onOpenBranch={openBranch} onSpotlight={(branchId) => setSpotlight({ branchId, requestId: null })} />}
-          {panel === 'companions' && <div ref={companionsPanel}><CompanionsPanel source={source} palette={companion.palette} picked={creature} onPick={setCreature} groveLevel={creatureLevel} branches={grove.branches.map((branch) => ({ id: branch.id, name: branch.name }))} /></div>}
+          {panel === 'companions' && <div ref={companionsPanel}><CompanionsPanel source={source} palette={companion.palette} picked={creature} onPick={setCreature} onOpenScheduler={() => onOpenPage('scheduler')} groveLevel={creatureLevel} branches={grove.branches.map((branch) => ({ id: branch.id, name: branch.name }))} /></div>}
           {panel === 'context' && source && <ContextPanel source={source} requests={requests} onOpenRequest={onOpenRequest} />}
           {panel === 'branch' && (selected
             ? <BranchSheet branch={selected} requests={requests} onOpenRequest={onOpenRequest} onOpenFocus={onOpenFocus} onSpotlight={(requestId) => setSpotlight({ branchId: null, requestId })}

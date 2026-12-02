@@ -7,7 +7,7 @@ import { usageReport, usageViewOf } from '../../live/usage.ts'
 import type { SliceCreator } from '../create-store.ts'
 import type { OpenRequest, Page, Section, StoreEnvironment, ViewSlice, ViewState } from '../store-types.ts'
 
-const SECTIONS: readonly Section[] = ['work', 'grove', 'rules', 'suggested', 'past-focus']
+const SECTIONS: readonly Section[] = ['work', 'grove', 'scheduler', 'rules', 'suggested', 'past-focus']
 
 interface Route { page: Page; section: Section; focusChoice: string | null; groveBranch: string | null; requestId: string | null; theme: boolean | null }
 

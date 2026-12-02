@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react'
 import { MotionConfig } from 'motion/react'
-import { CreditCardIcon, InboxIcon, ListChecksIcon, SproutIcon, UsersIcon } from 'lucide-react'
+import { CalendarClockIcon, CreditCardIcon, InboxIcon, ListChecksIcon, SproutIcon, UsersIcon } from 'lucide-react'
 import { LOCALES, LOCALE_NAMES, useI18n, type Locale } from '@/lib/i18n'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -35,6 +35,7 @@ import { workerMediaSource } from '@/components/observation-media/worker-media-s
 const PAGES: { id: NavPage; label: string; icon: typeof InboxIcon; section: string }[] = [
   { id: 'work', label: 'My Work', icon: InboxIcon, section: 'Monitor' },
   { id: 'grove', label: 'Grove', icon: SproutIcon, section: 'Grow' },
+  { id: 'scheduler', label: 'CronLord', icon: CalendarClockIcon, section: 'Grow' },
   { id: 'rules', label: 'My Rules', icon: ListChecksIcon, section: 'Steer' },
 ]
 const NAV_SECTIONS = [...new Set(PAGES.map((entry) => entry.section))]
@@ -130,6 +131,7 @@ const SetupPage = lazy(() => import('@/setup/setup-page'))
 const MyRules = lazy(() => import('@/pages/my-rules').then(module => ({ default: module.MyRules })))
 const SuggestedAreas = lazy(() => import('@/pages/suggested-areas').then(module => ({ default: module.SuggestedAreas })))
 const Grove = lazy(() => import('@/pages/grove').then(module => ({ default: module.Grove })))
+const Scheduler = lazy(() => import('@/pages/scheduler').then(module => ({ default: module.Scheduler })))
 const PastFocus = lazy(() => import('@/pages/past-focus').then(module => ({ default: module.PastFocus })))
 const RequestDetail = lazy(() => import('@/components/request-detail').then(module => ({ default: module.RequestDetail })))
 
@@ -307,6 +309,7 @@ function LoadedApp() {
                     {view === 'suggested' && <SuggestedAreas onOpenFocus={goToFocus} />}
                     {view === 'past-focus' && <PastFocus onOpenFocus={goToFocus} />}
                     {view === 'grove' && <Grove onOpenRequest={openRequestDrawer} onOpenFocus={goToFocus} onOpenPage={(page) => page === 'suggested' ? selectFocus({ kind: 'suggested' }) : goToPage(page)} />}
+                    {view === 'scheduler' && <Scheduler onOpenGrove={() => goToPage('grove')} />}
                     {view === 'rules' && <MyRules />}
                   </Suspense>
                 </main>

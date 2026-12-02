@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils'
 import { Sprite } from '@/companion/companion'
 import { COMPANION_SPECIES_LABEL, COMPANION_SPECIES_ROLE, COMPANION_UNLOCK_LEVEL, SPECIES_FRAMES, speciesUnlocked, type CompanionPalette } from '@/companion/companion-sprites'
 import { askWorker, COMPANION_LOAD_NOTE, loadCompanions, patchCompanions, useCompanions, type CompanionSource } from '@/companion/use-companions'
+import { useAutoCheck, useScheduler } from '@/companion/use-scheduler'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -62,12 +63,12 @@ function CreatureTile({ card, catchphrase, palette, groveLevel, selected, onSele
   )
 }
 
-function AssignForm({ species, rituals, branches, scopeEmpty, onAssigned }: { species: CompanionSpecies; rituals: Ritual[]; branches: { id: string; name: string }[]; scopeEmpty: boolean; onAssigned: (message: string) => void }) {
+function AssignForm({ species, rituals, branches, scopeEmpty, startsAs, onAssigned }: { species: CompanionSpecies; rituals: Ritual[]; branches: { id: string; name: string }[]; scopeEmpty: boolean; /** The schedule the CronLord page says a new job starts with. */ startsAs: Schedule; onAssigned: (message: string) => void }) {
   const { t } = useI18n()
   const [ritualId, setRitualId] = useState(rituals[0]?.id ?? '')
   const ritual = rituals.find((entry) => entry.id === ritualId) ?? rituals[0]
   const [params, setParams] = useState<Record<string, string>>({})
-  const [schedule, setSchedule] = useState<Schedule>('daily')
+  const [schedule, setSchedule] = useState<Schedule>(startsAs)
   const [branchId, setBranchId] = useState(NO_BRANCH)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -270,13 +271,16 @@ function Scope({ state, readOnly }: { state: CompanionState; readOnly: boolean }
   )
 }
 
-export function CompanionsPanel({ source, palette, groveLevel, branches, picked, onPick }: {
+export function CompanionsPanel({ source, palette, groveLevel, branches, picked, onPick, onOpenScheduler }: {
   source: CompanionSource | null; palette: CompanionPalette; groveLevel: number; branches: { id: string; name: string }[]
   /** The creature that is open. The Grove holds it, so picking one on the tree opens it here. */
   picked: CompanionSpecies | null; onPick: (species: CompanionSpecies) => void
+  onOpenScheduler: () => void
 }) {
   const { t } = useI18n()
   const { load, state } = useCompanions(source)
+  const { state: scheduler } = useScheduler(source)
+  useAutoCheck(source)
   const readOnly = source !== 'local'
   const species = workingSpecies(state)
   const selected = picked && species.includes(picked) && speciesUnlocked(picked, groveLevel) ? picked : species.find((entry) => speciesUnlocked(entry, groveLevel)) ?? null
@@ -341,12 +345,11 @@ export function CompanionsPanel({ source, palette, groveLevel, branches, picked,
         </p>
       )}
 
-      {source === 'local' && load === 'ready' && state.cronlord.state === 'not-set-up' && (
-        <div className="space-y-1 rounded-lg border border-border/70 bg-card p-3 text-sm">
-          <p className="font-medium">{t('Tell the worker where CronLord is')}</p>
-          <p className="text-muted-foreground">{t('Save the address and token in a file only you can read, then reload this page. The page itself cannot set them.')}</p>
-          <pre className="overflow-x-auto rounded-md bg-background p-2 font-mono text-xs">{'mkdir -p ~/.claude-mem/annealer && umask 077 && \\\nprintf \'{"url":"http://127.0.0.1:7070","token":"%s"}\\n\' "$CRONLORD_ADMIN_TOKEN" > ~/.claude-mem/annealer/cronlord.json'}</pre>
-        </div>
+      {source === 'local' && load === 'ready' && state.cronlord.state !== 'connected' && (
+        <p className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-card p-3 text-sm">
+          <span>{t(state.cronlord.state === 'not-set-up' ? 'Creatures need CronLord to run their jobs, and the worker does not know where it is yet.' : 'The worker cannot use CronLord as it is set up.')}</span>
+          <Button size="xs" variant="outline" onClick={onOpenScheduler}>{t('Set it up on the CronLord page')}</Button>
+        </p>
       )}
       {state.cronlord.state === 'unreachable' && <p className="text-sm text-attention-foreground">{interpolate(t('Nothing answered at {url}. Jobs already given keep their schedule in CronLord; nothing is caught up later.'), { url: state.cronlord.url ?? '' })}</p>}
       {state.cronlord.state === 'refused' && <p className="text-sm text-attention-foreground">{t('CronLord is there but did not accept the token in the worker’s settings.')}</p>}
@@ -374,7 +377,7 @@ export function CompanionsPanel({ source, palette, groveLevel, branches, picked,
               </div>
               {tab === 'work' && (
                 <>
-                  {!readOnly && connected && jobRituals.length > 0 && <AssignForm key={`job-${selected}`} species={selected} rituals={jobRituals} branches={branches} scopeEmpty={state.scope.length === 0} onAssigned={say} />}
+                  {!readOnly && connected && jobRituals.length > 0 && <AssignForm key={`job-${selected}-${scheduler.prefs.defaultSchedule}`} species={selected} rituals={jobRituals} branches={branches} scopeEmpty={state.scope.length === 0} startsAs={scheduler.prefs.defaultSchedule} onAssigned={say} />}
                   {!readOnly && connected && targetQuestions.map((ritual) => <AskForm key={`${selected}-${ritual.id}`} species={selected} ritual={ritual} state={state} onAsked={say} />)}
                   {leadQuestions.length > 0 && <p className="rounded-xl border border-border/70 bg-card p-3 text-sm text-muted-foreground">{interpolate(t('{name} works on one lead at a time. Find the lead on the right and press “{name}: {ritual}”.'), { name: creatureName(state, selected, t), ritual: t(leadQuestions[0].name) })} {t(leadQuestions[0].description)}</p>}
                   {!readOnly && !connected && <p className="text-sm text-muted-foreground">{t('Work starts once the worker can reach CronLord.')}</p>}
