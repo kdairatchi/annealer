@@ -62,7 +62,16 @@ export const isParamType = (value: unknown): value is ParamType => PARAM_TYPES.i
 /** How often a job runs. Fixed choices, so nothing typed on the page ever becomes a cron line. */
 export const SCHEDULES = ['hourly', 'six-hourly', 'daily', 'weekly'] as const
 export type Schedule = (typeof SCHEDULES)[number]
-export const SCHEDULE_CRON: Record<Schedule, string> = { hourly: '7 * * * *', 'six-hourly': '7 */6 * * *', daily: '7 5 * * *', weekly: '7 5 * * 1' }
+/** The minute every job starts on. Off the hour, so jobs do not all land with everything else that runs at :00. */
+export const SCHEDULE_MINUTE = 7
+/** A schedule as a cron line. Daily and weekly jobs run at `hour` in the job's timezone; weekly ones on Monday. */
+export function scheduleCron(schedule: Schedule, hour: number): string {
+  const at = Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : DEFAULT_PREFS.dailyHour
+  const lines: Record<Schedule, string> = {
+    hourly: `${SCHEDULE_MINUTE} * * * *`, 'six-hourly': `${SCHEDULE_MINUTE} */6 * * *`, daily: `${SCHEDULE_MINUTE} ${at} * * *`, weekly: `${SCHEDULE_MINUTE} ${at} * * 1`,
+  }
+  return lines[schedule]
+}
 export const SCHEDULE_LABEL: Record<Schedule, string> = { hourly: 'Every hour', 'six-hourly': 'Every six hours', daily: 'Every day', weekly: 'Every week' }
 export const isSchedule = (value: unknown): value is Schedule => SCHEDULES.includes(value as Schedule)
 
@@ -479,3 +488,142 @@ export function importSoul(text: string): { species: CompanionSpecies; words: Pi
   const { name, catchphrase, role, tone } = cleanSoul({ name: from.name, catchphrase: from.catchphrase, role: from.role, tone: from.tone })
   return { species: from.species, words: { name, catchphrase, role, tone } }
 }
+
+// --- The scheduler page -----------------------------------------------------------------------------------------
+
+/** How often the open page asks the worker to read new runs from CronLord. Reading only; nothing is started. */
+export const AUTO_CHECKS = ['off', 'minute', 'five-minutes'] as const
+export type AutoCheck = (typeof AUTO_CHECKS)[number]
+export const AUTO_CHECK_LABEL: Record<AutoCheck, string> = { off: 'Only when I press the button', minute: 'Every minute', 'five-minutes': 'Every five minutes' }
+export const AUTO_CHECK_MS: Record<AutoCheck, number | null> = { off: null, minute: 60_000, 'five-minutes': 300_000 }
+export const isAutoCheck = (value: unknown): value is AutoCheck => AUTO_CHECKS.includes(value as AutoCheck)
+
+/** An IANA timezone name this runtime knows, such as `America/New_York`. */
+export function isTimezone(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length > 64 || !/^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+){0,2}$/.test(value)) return false
+  try { new Intl.DateTimeFormat('en-US', { timeZone: value }); return true } catch { return false }
+}
+
+/** How jobs are timed and how the page keeps up. Yours to change; applied to jobs given from then on. */
+export interface SchedulePrefs {
+  /** The timezone daily and weekly jobs are timed in. */
+  timezone: string
+  /** The hour daily and weekly jobs run at, 0 to 23, in that timezone. */
+  dailyHour: number
+  /** The schedule a new job starts with. */
+  defaultSchedule: Schedule
+  autoCheck: AutoCheck
+}
+export const DEFAULT_PREFS: SchedulePrefs = { timezone: 'UTC', dailyHour: 5, defaultSchedule: 'daily', autoCheck: 'off' }
+
+export function cleanPrefs(value: unknown): SchedulePrefs {
+  const from = (value !== null && typeof value === 'object' ? value : {}) as Record<string, unknown>
+  const hour = typeof from.dailyHour === 'number' && Number.isInteger(from.dailyHour) && from.dailyHour >= 0 && from.dailyHour <= 23 ? from.dailyHour : DEFAULT_PREFS.dailyHour
+  return {
+    timezone: isTimezone(from.timezone) ? from.timezone : DEFAULT_PREFS.timezone, dailyHour: hour,
+    defaultSchedule: isSchedule(from.defaultSchedule) ? from.defaultSchedule : DEFAULT_PREFS.defaultSchedule,
+    autoCheck: isAutoCheck(from.autoCheck) ? from.autoCheck : DEFAULT_PREFS.autoCheck,
+  }
+}
+
+/** A check the worker runs once on the machine that runs CronLord: which tools are there, or which models a local server offers. */
+export const PROBES = ['tools', 'models'] as const
+export type ProbeKind = (typeof PROBES)[number]
+export const isProbeKind = (value: unknown): value is ProbeKind => PROBES.includes(value as ProbeKind)
+
+/** Where a check stands. Like a question, it is run once; a failed one is run again only when you press the button. */
+export const PROBE_STATES = ['never', 'waiting', 'done', 'failed'] as const
+export type ProbeState = (typeof PROBE_STATES)[number]
+export const PROBE_STATE_LABEL: Record<ProbeState, string> = { never: 'Not run yet', waiting: 'Running', done: 'Done', failed: 'Did not finish' }
+export const isProbeState = (value: unknown): value is ProbeState => PROBE_STATES.includes(value as ProbeState)
+
+export interface ToolsFound {
+  /** The account CronLord runs jobs as. */
+  user: string
+  os: string
+  /** Where rituals keep what they saw last time, and whether that account can write there. */
+  stateDir: string
+  stateWritable: boolean
+  /** Each program a ritual needs, and whether it is on that account's PATH. */
+  tools: Record<string, boolean>
+}
+export interface Probe<Found> { state: ProbeState; at: string | null; note: string; found: Found | null }
+export interface Probes { tools: Probe<ToolsFound>; models: Probe<string[]> }
+export const NO_PROBE = { state: 'never', at: null, note: '', found: null } as const
+
+export const DOCTOR_MARK = 'ANNEALER-DOCTOR'
+/** The programs every shell ritual uses, beyond the one named in its `needs`. */
+export const BASE_TOOLS = ['sh', 'curl', 'grep', 'sort', 'comm', 'sha256sum'] as const
+
+/** What the tools check printed, read line by line. Anything it did not print is left as unknown, never guessed. */
+export function parseDoctor(stdout: string, expected: readonly string[]): ToolsFound {
+  const found: ToolsFound = { user: '', os: '', stateDir: '', stateWritable: false, tools: {} }
+  for (const raw of stdout.split('\n')) {
+    const match = /^ANNEALER-DOCTOR (user|os|state|tool) (.+)$/.exec(raw.trim())
+    if (!match) continue
+    const rest = cleanText(match[2], 200)
+    if (match[1] === 'user') found.user = rest.slice(0, 40)
+    else if (match[1] === 'os') found.os = rest.slice(0, 60)
+    else if (match[1] === 'state') { const [flag, ...path] = rest.split(' '); found.stateWritable = flag === 'ok'; found.stateDir = path.join(' ') }
+    else { const [name, flag] = rest.split(' '); if (expected.includes(name)) found.tools[name] = flag === 'yes' }
+  }
+  return found
+}
+
+/** The model names in an OpenAI-compatible `/models` answer. */
+export function parseModels(body: string): string[] | null {
+  try {
+    const parsed = JSON.parse(body) as { data?: { id?: unknown }[] }
+    if (!Array.isArray(parsed.data)) return null
+    return [...new Set(parsed.data.map((entry) => cleanModelName(entry?.id)).filter(Boolean))].sort().slice(0, 60)
+  } catch {
+    return null
+  }
+}
+
+/** A job as CronLord holds it, set beside what Annealer remembers. */
+export interface SchedulerJob {
+  id: string; name: string; enabled: boolean; schedule: string; timezone: string
+  /** Annealer remembers giving this job to a creature. */
+  known: boolean
+}
+export interface SchedulerState {
+  cronlord: CronLordStatus
+  /** Where the worker reads CronLord's address and token from. */
+  settingsFile: string
+  /** With nothing set up yet: whether something answers as CronLord on this machine's default port, and takes requests with no token. */
+  nearby: { found: boolean; version: string | null; open: boolean }
+  /** Whether the worker has an address for a local model server. */
+  localModel: boolean
+  /** Annealer's jobs as CronLord lists them. */
+  jobs: SchedulerJob[]
+  /** Jobs Annealer remembers that CronLord no longer has. */
+  missing: string[]
+  probes: Probes
+  prefs: SchedulePrefs
+}
+
+/** The steps of setting CronLord up, in order. Each is done or not from what the worker can see; none is ticked by hand. */
+export const SETUP_STEPS = ['install', 'secure', 'connect', 'tools', 'model', 'first-job'] as const
+export type SetupStep = (typeof SETUP_STEPS)[number]
+export const SETUP_STEP_LABEL: Record<SetupStep, string> = {
+  install: 'Install CronLord', secure: 'Lock it with a token', connect: 'Tell the worker where it is', tools: 'Check the tools', model: 'Add a local model', 'first-job': 'Give a creature its first job',
+}
+/** Steps the rest does not depend on. */
+const OPTIONAL_STEPS: readonly SetupStep[] = ['model']
+export const stepOptional = (step: SetupStep) => OPTIONAL_STEPS.includes(step)
+
+/** Which steps are done, from what the worker saw. `jobs` is how many jobs Annealer remembers giving. */
+export function setupDone(state: SchedulerState, jobs: number): Record<SetupStep, boolean> {
+  const connected = state.cronlord.state === 'connected'
+  return {
+    install: connected || state.cronlord.state === 'refused' || state.nearby.found,
+    secure: connected ? !state.cronlord.open : state.cronlord.state === 'refused' || (state.nearby.found && !state.nearby.open),
+    connect: connected,
+    tools: state.probes.tools.state === 'done' && state.probes.tools.found?.stateWritable === true,
+    model: state.localModel && state.probes.models.state === 'done' && (state.probes.models.found?.length ?? 0) > 0,
+    'first-job': jobs > 0,
+  }
+}
+/** The first step that is not done and is not optional; null when there is nothing left that must be done. */
+export const nextStep = (done: Record<SetupStep, boolean>): SetupStep | null => SETUP_STEPS.find((step) => !done[step] && !stepOptional(step)) ?? null
