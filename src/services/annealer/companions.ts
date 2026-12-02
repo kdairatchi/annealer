@@ -6,7 +6,7 @@
 // (docs/annealer/companions.md).
 import {
   cleanParam, composeSoul, enginePaid, fenced, hostInScope, jobIdFor, leadFitsAnswer, opinionsFor, parseLeads, parseList, parseVerdict, runFailed, runFinished,
-  SCHEDULE_CRON, shortHash, SPECIES_NAME, VERDICT_LABEL,
+  cleanPrefs, scheduleCron, shortHash, SPECIES_NAME, VERDICT_LABEL,
   type Ask, type CompanionJob, type CompanionSpecies, type CompanionState, type CronLordStatus, type Lead, type LeadKind, type RunStatus, type Schedule,
 } from '../../shared/annealer/companions.js';
 import { ANSWER_READ_MAX_BYTES, chatAnswer, CronLordClient, CronLordError, readCronLordConfig, stdoutOf } from './cronlord.js';
@@ -111,10 +111,12 @@ export class CompanionService {
     const client = this.client();
     if (!client) throw new AssignRefused('CronLord is not set up, so there is nothing to run the job.');
     const id = jobIdFor(request.species, entry.ritual.id, env);
+    // Timed the way the scheduler page says: its timezone, and its hour for daily and weekly jobs.
+    const prefs = cleanPrefs(this.store.setting('schedule-prefs'));
     if (!this.store.job(id) && this.store.jobs().length >= JOBS_KEPT) throw new AssignRefused(`There are already ${JOBS_KEPT} jobs. Remove one first.`);
     await client.upsertJob({
       id, kind: 'shell', enabled: true, name: `${entry.ritual.name}: ${target}`.slice(0, 120), description: `Annealer, ${request.species}. ${entry.ritual.description}`.slice(0, 300),
-      schedule: SCHEDULE_CRON[request.schedule], command: entry.job.command, env: { ...env, ANNEALER_JOB: id }, timeoutSec: entry.job.timeoutSec,
+      schedule: scheduleCron(request.schedule, prefs.dailyHour), timezone: prefs.timezone, command: entry.job.command, env: { ...env, ANNEALER_JOB: id }, timeoutSec: entry.job.timeoutSec,
     });
     this.store.saveJob({ id, species: request.species, ritual: entry.ritual.id, target, schedule: request.schedule, branchId: request.branchId }, this.now().toISOString());
     const { lastRunSeen: _seen, ...saved } = this.store.job(id)!;

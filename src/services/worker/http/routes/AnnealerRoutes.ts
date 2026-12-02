@@ -4,10 +4,11 @@ import express, { Request, Response } from 'express';
 import { BaseRouteHandler } from '../BaseRouteHandler.js';
 import { isForeignBrowserRead } from './SettingsRoutes.js';
 import { readReceipts } from '../../../../shared/annealer/context-receipts.js';
-import { cleanHost, cleanScopePattern, isAnnealerJobId, isCompanionSpecies, isLeadStatus, isSchedule, LEAD_NEXT } from '../../../../shared/annealer/companions.js';
+import { cleanHost, cleanScopePattern, isAnnealerJobId, isCompanionSpecies, isLeadStatus, isProbeKind, isSchedule, LEAD_NEXT } from '../../../../shared/annealer/companions.js';
 import { resolveDataDir } from '../../../../shared/data-dir.js';
 import { AssignRefused, CompanionService } from '../../../annealer/companions.js';
-import { CronLordError } from '../../../annealer/cronlord.js';
+import { CronLordClient, CronLordError, readCronLordConfig } from '../../../annealer/cronlord.js';
+import { SchedulerService } from '../../../annealer/scheduler.js';
 import { AnnealerStore } from '../../../annealer/store.js';
 
 /** Receipts returned by default, and the most one request may ask for. */
@@ -19,6 +20,9 @@ export function receiptsLimit(raw: unknown): number {
   if (!Number.isFinite(asked) || asked < 1) return RECEIPTS_DEFAULT_LIMIT;
   return Math.min(RECEIPTS_MAX_LIMIT, Math.floor(asked));
 }
+
+/** What the routes work with: the database, and the two services that talk to CronLord. */
+export interface Annealer { store: AnnealerStore; companions: CompanionService; scheduler: SchedulerService }
 
 /** The most notes one request may hand over, which is the page's own limit for a browser's trail. */
 export const TRAIL_IMPORT_MAX = 300;
@@ -33,18 +37,20 @@ export const TRAIL_IMPORT_MAX = 300;
  * working on, and one of them asks another program to run a shell command.
  */
 export class AnnealerRoutes extends BaseRouteHandler {
-  private opened: { store: AnnealerStore; companions: CompanionService } | null = null;
+  private opened: Annealer | null = null;
 
-  constructor(private dataDir: () => string = resolveDataDir, private given: { store: AnnealerStore; companions: CompanionService } | null = null) {
+  constructor(private dataDir: () => string = resolveDataDir, private given: Annealer | null = null) {
     super();
   }
 
   /** Opened on first use, so a worker that never shows the Grove never creates the file. */
-  private get annealer(): { store: AnnealerStore; companions: CompanionService } {
+  private get annealer(): Annealer {
     if (this.given) return this.given;
     if (!this.opened) {
       const store = new AnnealerStore(this.dataDir());
-      this.opened = { store, companions: CompanionService.forDataDir(this.dataDir(), store) };
+      const dir = this.dataDir();
+      const client = () => { const config = readCronLordConfig(dir); return config ? new CronLordClient(config) : null; };
+      this.opened = { store, companions: CompanionService.forDataDir(dir, store), scheduler: new SchedulerService(store, dir, client) };
     }
     return this.opened;
   }
@@ -62,6 +68,13 @@ export class AnnealerRoutes extends BaseRouteHandler {
     app.post('/api/annealer/companions/sync', this.handleSync.bind(this));
     app.post('/api/annealer/jobs', this.handleAssign.bind(this));
     app.post('/api/annealer/jobs/:id/run', this.handleRunNow.bind(this));
+    app.post('/api/annealer/jobs/:id/pause', this.handlePause.bind(this));
+    app.post('/api/annealer/jobs/:id/schedule', this.handleReschedule.bind(this));
+    app.get('/api/annealer/scheduler', this.handleScheduler.bind(this));
+    app.post('/api/annealer/scheduler/check', this.handleSchedulerCheck.bind(this));
+    app.post('/api/annealer/scheduler/probes/:kind', this.handleProbe.bind(this));
+    app.post('/api/annealer/scheduler/prefs', this.handlePrefs.bind(this));
+    app.delete('/api/annealer/scheduler/leftovers/:id', this.handleLeftover.bind(this));
     app.delete('/api/annealer/jobs/:id', this.handleRemoveJob.bind(this));
     app.post('/api/annealer/asks', this.handleAsk.bind(this));
     app.post('/api/annealer/souls/:species', this.handleSaveSoul.bind(this));
@@ -120,6 +133,57 @@ export class AnnealerRoutes extends BaseRouteHandler {
     await this.answering(res, async () => {
       if (!isAnnealerJobId(id) || !(await this.annealer.companions.runNow(id))) { res.status(404).json({ error: 'Not found' }); return; }
       res.status(202).json({ queued: true });
+    });
+  });
+
+  private handlePause = this.wrapHandler(async (req: Request, res: Response): Promise<void> => {
+    const id = String(req.params.id);
+    const paused = (req.body as { paused?: unknown } | undefined)?.paused;
+    if (typeof paused !== 'boolean') { res.status(400).json({ error: 'Refused', message: 'Say whether the job is paused.' }); return; }
+    await this.answering(res, async () => {
+      if (!isAnnealerJobId(id) || !(await this.annealer.scheduler.setPaused(id, paused))) { res.status(404).json({ error: 'Not found' }); return; }
+      res.json({ state: await this.annealer.scheduler.state() });
+    });
+  });
+
+  private handleReschedule = this.wrapHandler(async (req: Request, res: Response): Promise<void> => {
+    const id = String(req.params.id);
+    const schedule = (req.body as { schedule?: unknown } | undefined)?.schedule;
+    if (!isSchedule(schedule)) { res.status(400).json({ error: 'Refused', message: 'That is not one of the schedules.' }); return; }
+    await this.answering(res, async () => {
+      if (!isAnnealerJobId(id) || !(await this.annealer.scheduler.setSchedule(id, schedule))) { res.status(404).json({ error: 'Not found' }); return; }
+      res.json({ state: await this.annealer.scheduler.state() });
+    });
+  });
+
+  private handleScheduler = this.wrapHandler(async (_req: Request, res: Response): Promise<void> => {
+    res.json(await this.annealer.scheduler.state());
+  });
+
+  private handleSchedulerCheck = this.wrapHandler(async (_req: Request, res: Response): Promise<void> => {
+    const { scheduler } = this.annealer;
+    await scheduler.readProbes();
+    res.json(await scheduler.state());
+  });
+
+  private handleProbe = this.wrapHandler(async (req: Request, res: Response): Promise<void> => {
+    const kind = req.params.kind;
+    if (!isProbeKind(kind)) { res.status(404).json({ error: 'Not found' }); return; }
+    await this.answering(res, async () => {
+      await this.annealer.scheduler.startProbe(kind);
+      res.status(202).json(await this.annealer.scheduler.state());
+    });
+  });
+
+  private handlePrefs = this.wrapHandler(async (req: Request, res: Response): Promise<void> => {
+    res.json({ prefs: this.annealer.scheduler.savePrefs(req.body) });
+  });
+
+  private handleLeftover = this.wrapHandler(async (req: Request, res: Response): Promise<void> => {
+    const id = String(req.params.id);
+    await this.answering(res, async () => {
+      if (!(await this.annealer.scheduler.removeLeftover(id))) { res.status(404).json({ error: 'Not found', message: 'That is not a leftover job of Annealer\'s.' }); return; }
+      res.json(await this.annealer.scheduler.state());
     });
   });
 

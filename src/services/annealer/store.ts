@@ -72,6 +72,8 @@ export const MIGRATIONS: readonly string[] = [
      id TEXT PRIMARY KEY, species TEXT NOT NULL, ritual TEXT NOT NULL, target TEXT NOT NULL, engine TEXT NOT NULL,
      sources TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL DEFAULT 'waiting', note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
    );`,
+  // Things the scheduler page keeps: how jobs are timed, and the last result of each check.
+  `CREATE TABLE setting (key TEXT PRIMARY KEY, body TEXT NOT NULL, updated_at TEXT NOT NULL);`,
 ];
 
 export interface TrailNote { id: string; branchId: string; text: string; link: string | null; remindOn: string | null; done: boolean; createdAt: string }
@@ -349,6 +351,20 @@ export class AnnealerStore {
   asksOn(species: CompanionSpecies, day: string): number {
     return (this.db.query('SELECT COUNT(*) AS count FROM ask WHERE species = ? AND substr(created_at, 1, 10) = ?').get(species, day) as { count: number }).count;
   }
+
+  // --- Settings -------------------------------------------------------------------------------------------------
+
+  /** A saved value, or null when there is none or it cannot be read. Callers clean what they get. */
+  setting(key: string): unknown {
+    const row = this.db.query('SELECT body FROM setting WHERE key = ?').get(key) as { body: string } | null;
+    try { return row ? JSON.parse(row.body) : null; } catch { return null; }
+  }
+
+  setSetting(key: string, value: unknown, now: string): void {
+    this.db.query('INSERT INTO setting (key, body, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at').run(key, JSON.stringify(value), now);
+  }
+
+  setJobSchedule(id: string, schedule: Schedule): void { this.db.query('UPDATE companion_job SET schedule = ? WHERE id = ?').run(schedule, id); }
 
   // --- Scope ----------------------------------------------------------------------------------------------------
 

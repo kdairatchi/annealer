@@ -9,6 +9,7 @@ import { ASK_GIVEN_UP_MS, AssignRefused, CLAUDE_COMMAND, CompanionService } from
 import { CronLordClient, LOG_READ_MAX_BYTES, readCronLordConfig } from '../../src/services/annealer/cronlord.js';
 import { parseRitual, RITUAL_FILES, rituals } from '../../src/services/annealer/rituals.js';
 import { AnnealerStore, TRAIL_KEPT } from '../../src/services/annealer/store.js';
+import { SchedulerService } from '../../src/services/annealer/scheduler.js';
 import { AnnealerRoutes } from '../../src/services/worker/http/routes/AnnealerRoutes.js';
 import { mkdtempSync, rmSync, writeFileSync, chmodSync, mkdirSync } from 'fs';
 import { tmpdir } from 'os';
@@ -245,7 +246,7 @@ describe('giving a creature a job', () => {
     const sent = cronlord.calls.find((call) => call.method === 'POST')!;
     expect(sent.auth).toBe('Bearer secret');
     expect(sent.body).toMatchObject({
-      id: job.id, category: 'annealer', kind: 'shell', schedule: '7 5 * * *', retry_count: 0, max_concurrent: 1, executor: 'local',
+      id: job.id, category: 'annealer', kind: 'shell', schedule: '7 5 * * *', timezone: 'UTC', retry_count: 0, max_concurrent: 1, executor: 'local',
       command: rituals().get('subdomain-watch')!.job.command, env: { TARGET: 'example.com', ANNEALER_JOB: job.id },
     });
     expect(String(sent.body!.command)).not.toContain('example.com');
@@ -385,7 +386,7 @@ describe('the companion routes', () => {
     const store = new AnnealerStore(':memory:');
     const app = express();
     app.use(express.json());
-    new AnnealerRoutes(() => '/nonexistent', { store, companions: new CompanionService(store, () => cronlord.client, () => new Date(NOW)) }).setupRoutes(app);
+    new AnnealerRoutes(() => '/nonexistent', { store, companions: new CompanionService(store, () => cronlord.client, () => new Date(NOW)), scheduler: new SchedulerService(store, '/nonexistent', () => cronlord.client, () => new Date(NOW)) }).setupRoutes(app);
     const server = await new Promise<Server>((resolve) => { const started = app.listen(0, '127.0.0.1', () => resolve(started)); });
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const send = (path: string, method: string, body?: unknown, headers: Record<string, string> = {}) =>

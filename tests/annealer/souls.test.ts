@@ -13,6 +13,7 @@ import {
 import { ASK_GIVEN_UP_MS, AssignRefused, CompanionService } from '../../src/services/annealer/companions.js';
 import { chatAnswer, CronLordClient, stdoutOf } from '../../src/services/annealer/cronlord.js';
 import { AnnealerStore, MIGRATIONS } from '../../src/services/annealer/store.js';
+import { SchedulerService } from '../../src/services/annealer/scheduler.js';
 import { AnnealerRoutes } from '../../src/services/worker/http/routes/AnnealerRoutes.js';
 
 const NOW = '2026-11-19T10:00:00.000Z';
@@ -378,7 +379,7 @@ describe('the soul routes', () => {
     const { cronlord, store, service } = world();
     const app = express();
     app.use(express.json());
-    new AnnealerRoutes(() => '/nonexistent', { store, companions: service }).setupRoutes(app);
+    new AnnealerRoutes(() => '/nonexistent', { store, companions: service, scheduler: new SchedulerService(store, '/nonexistent', () => cronlord.client, () => new Date(NOW)) }).setupRoutes(app);
     const server = await new Promise<Server>((resolve) => { const started = app.listen(0, '127.0.0.1', () => resolve(started)); });
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const send = (path: string, method: string, body?: unknown, headers: Record<string, string> = {}) =>

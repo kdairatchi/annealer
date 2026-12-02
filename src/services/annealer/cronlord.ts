@@ -59,6 +59,8 @@ export function readCronLordConfig(dataDir: string, env: NodeJS.ProcessEnv = pro
 export interface CronLordRun { id: string; status: RunStatus; startedAt: number | null; finishedAt: number | null }
 export interface NewCronLordJob {
   id: string; name: string; description: string; kind: 'shell' | 'http'; schedule: string; command: string; env: Record<string, string>; timeoutSec: number
+  /** The IANA timezone the schedule is read in. UTC when left out. */
+  timezone?: string
   /** False for a job that is only ever started by hand: it keeps its schedule line and never fires on it. */
   enabled: boolean
 }
@@ -122,10 +124,30 @@ export class CronLordClient {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        id: job.id, name: job.name, description: job.description, category: 'annealer', kind: job.kind, schedule: job.schedule, timezone: 'UTC',
+        id: job.id, name: job.name, description: job.description, category: 'annealer', kind: job.kind, schedule: job.schedule, timezone: job.timezone ?? 'UTC',
         command: job.command, env: job.env, timeout_sec: job.timeoutSec, max_concurrent: 1, retry_count: 0, enabled: job.enabled, executor: 'local',
       }),
     });
+  }
+
+  /** Every job CronLord has, as the few fields Annealer shows. */
+  async listJobs(): Promise<{ id: string; name: string; category: string; enabled: boolean; schedule: string; timezone: string }[]> {
+    const body = await this.json('/api/jobs');
+    if (!Array.isArray(body)) return [];
+    const word = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : '');
+    return body.flatMap((entry: Record<string, unknown>) => typeof entry?.id === 'string'
+      ? [{ id: entry.id.slice(0, 200), name: word(entry.name, 200), category: word(entry.category, 60), enabled: entry.enabled === true, schedule: word(entry.schedule, 80), timezone: word(entry.timezone, 64) }]
+      : []);
+  }
+
+  /**
+   * Switches a job on or off, or re-times it, by sending CronLord its own copy back with those fields changed.
+   * Everything else about the job, its command above all, stays exactly as CronLord has it.
+   */
+  async patchJob(id: string, change: { enabled?: boolean; schedule?: string; timezone?: string }): Promise<void> {
+    const current = await this.json(`/api/jobs/${encodeURIComponent(id)}`);
+    if (current === null || typeof current !== 'object' || (current as { id?: unknown }).id !== id) throw new CronLordError('CronLord does not have that job', 404);
+    await this.json('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...current, ...change }) });
   }
 
   async deleteJob(id: string): Promise<void> {
@@ -192,4 +214,13 @@ export function chatAnswer(log: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** The default place CronLord listens. With nothing set up, the worker looks here and nowhere else. */
+export const NEARBY_URL = 'http://127.0.0.1:7070';
+
+/** Whether something answers as CronLord on this machine's default port. A fixed address: nothing the page sends can change it. */
+export async function lookNearby(fetchImpl: Fetch = fetch): Promise<{ found: boolean; version: string | null; open: boolean }> {
+  const status = await new CronLordClient({ url: NEARBY_URL, token: null, localModelUrl: null }, fetchImpl).status();
+  return { found: status.state !== 'unreachable', version: status.version, open: status.open };
 }
