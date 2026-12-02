@@ -463,7 +463,8 @@ Before giving CronLord real jobs: close the two write holes above.
 
 ### Phase 1
 
-**Set-up.** Tell the worker where CronLord is, in a file only you can read, then reload My Work:
+**Set-up.** Use the CronLord page in My Work's sidebar; it walks through it and is described
+below. By hand, it comes to one file only you can read:
 
 ```bash
 mkdir -p ~/.claude-mem/annealer && umask 077 && \
@@ -617,3 +618,60 @@ your real database.
   fixed when it is asked.
 - Rime is scored like any other creature, by what you decide about its verdict. The design's
   larger reward for a correct kill is not built.
+
+### The CronLord page
+
+A page of its own in My Work's sidebar, under Grow. It has four parts.
+
+**Set it up.** Six steps, each done or not from what the worker can see. None is ticked by hand.
+
+| Step | Done when | What the step gives you |
+| --- | --- | --- |
+| Install CronLord | Something answers as CronLord | CronLord's own install commands, for three ways of running it |
+| Lock it with a token | It refuses a request that carries no token | Commands that make a token once, keep it in `~/.config/annealer/cronlord-token`, and start CronLord with it on this machine only |
+| Tell the worker where it is | The worker reaches it with its token | One command that writes the worker's settings file |
+| Check the tools | The check ran and jobs can write their state | A one-off job that reports which programs the rituals need are on that machine, and which account jobs run as |
+| Add a local model (optional) | The server lists at least one model | The command to add its address, the list of its models, and a button to give one to a creature |
+| Give a creature its first job | Annealer remembers one job | A link to the Grove |
+
+Before anything is set up, the worker looks at one fixed address, `http://127.0.0.1:7070`, to say
+whether CronLord is already there and whether it is open. Nothing the page sends can change that
+address.
+
+**The page installs nothing and holds no secret.** Every command is text with a Copy button, for
+you to run. The token is made by the shell, kept in a file, and read from that file by each
+command; it is never on the page. The page still cannot tell the worker where CronLord or a model
+server is: an address typed on the page only fills in a command, as one quoted shell word.
+
+**Three ways to run CronLord**, and what each means for rituals:
+
+- **As you, on this machine.** Jobs run as you, so they find the tools on your PATH and your
+  Claude login. The one to pick when rituals need `subfinder` or the Claude CLI. Needs Crystal.
+- **Docker.** Jobs run inside the container, which ships without `curl`, `subfinder` or the
+  Claude CLI. The tools check will say so.
+- **System service.** Runs as its own locked-down account, which cannot see your home folder.
+
+**Annealer's jobs in CronLord.** What CronLord itself lists: each job's schedule, timezone and
+whether it is switched on. A job can be paused, re-timed or started. Pausing and re-timing send
+CronLord its own copy of the job back with only those fields changed, so the command and anything
+you edited in CronLord stay as they are. Jobs CronLord files as Annealer's that this worker does
+not remember are listed as leftovers and can be removed, after a confirmation.
+
+**How jobs are timed.** A timezone, the hour daily and weekly jobs run at, the schedule a new job
+starts with, and whether an open page reads new runs by itself (off, every minute, every five
+minutes; reading only). These apply to jobs given from then on.
+
+**Upgrade.** The running version, a link to CronLord's releases, and the upgrade commands for
+the way you run it.
+
+**Checked.** The whole page driven in headless Chromium against the built worker and the real
+CronLord 0.3.6, from nothing set up: each step's own command was copied from the page and run,
+the token file and the settings file came out readable by their owner only, the token never
+appeared in the page, the tools check and the model list came back through CronLord, and a job
+given afterwards was timed as the page said. The connect command was also run with a data folder
+whose name held a space, a quote and shell syntax.
+
+**Not checked.** The Docker and system-service commands. They are CronLord's documented ones
+with a token added and were not run here: this sandbox has neither Docker nor systemd. "As you"
+was run with the release binary in place of a source build, because Crystal is not installed
+here either.

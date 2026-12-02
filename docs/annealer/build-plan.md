@@ -195,6 +195,7 @@ Built:
 - `Record how far a lead got, and share a reported lead with the creatures that fed it`
 - `Add Weevil, Rime and Quill`
 - `Put the creatures on the tree`
+- `Add a CronLord page: set it up step by step, manage its jobs, choose how they are timed`
 
 Left: in companions.md, the unbuilt parts of phases 3 to 5 and the three creatures still only in the catalog.
 
